@@ -176,3 +176,7 @@ outputs/
 *.urdf
 *.xml
 *.part
+
+# OMC (oh-my-claudecode) session caches
+.omc/
+**/.omc/

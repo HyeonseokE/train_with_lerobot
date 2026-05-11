@@ -55,7 +55,14 @@ class TrainPipelineConfig(HubMixin):
     cudnn_deterministic: bool = False
     # Number of workers for the dataloader.
     num_workers: int = 4
+    # If True, dataloader workers are kept alive across epochs (avoids cold-start cost
+    # of re-spawning video decoders on small datasets). Requires num_workers > 0.
+    persistent_workers: bool = False
     batch_size: int = 8
+    # Gradient accumulation: each "step" (= 1 optimizer update) consists of N micro-batches
+    # whose gradients are accumulated before optimizer.step(). Effective global batch becomes
+    # batch_size * num_processes * gradient_accumulation_steps. Default 1 = no accumulation.
+    gradient_accumulation_steps: int = 1
     steps: int = 100_000
     eval_freq: int = 20_000
     log_freq: int = 200
@@ -119,7 +126,17 @@ class TrainPipelineConfig(HubMixin):
             else:
                 self.job_name = f"{self.env.type}_{self.policy.type}"
 
-        if not self.resume and isinstance(self.output_dir, Path) and self.output_dir.is_dir():
+        # Only the main (rank 0) process should enforce this check. Under multi-GPU
+        # launchers (accelerate/torchrun) all ranks call validate() and rank 0 may
+        # race ahead to create output_dir via WandBLogger/init_logging before other
+        # ranks reach this line, producing spurious FileExistsError on non-zero ranks.
+        _is_main_rank = int(os.environ.get("RANK", "0")) == 0
+        if (
+            _is_main_rank
+            and not self.resume
+            and isinstance(self.output_dir, Path)
+            and self.output_dir.is_dir()
+        ):
             raise FileExistsError(
                 f"Output directory {self.output_dir} already exists and resume is {self.resume}. "
                 f"Please change your output directory so that {self.output_dir} is not overwritten."
